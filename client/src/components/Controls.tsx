@@ -6,13 +6,18 @@ interface ControlsProps {
   states: StateCount[];
   onFiltersChange: (filters: FilterState) => void;
   loading: boolean;
+  dateRange: {
+    minDate: string;
+    maxDate: string;
+  };
 }
 
 const Controls: React.FC<ControlsProps> = ({
   filters,
   states,
   onFiltersChange,
-  loading
+  loading,
+  dateRange
 }) => {
   const handleStateChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     onFiltersChange({
@@ -38,8 +43,8 @@ const Controls: React.FC<ControlsProps> = ({
   const handleClearFilters = () => {
     onFiltersChange({
       state: '',
-      startDate: '',
-      endDate: '',
+      startDate: dateRange.minDate || '',
+      endDate: dateRange.maxDate || '',
       schoolOnly: true // Always keep school filter active
     });
   };
@@ -80,6 +85,7 @@ const Controls: React.FC<ControlsProps> = ({
             onChange={handleStartDateChange}
             disabled={loading}
             className="form-control w-full text-sm"
+            placeholder="mm/dd/yyyy"
           />
         </div>
 
@@ -94,6 +100,7 @@ const Controls: React.FC<ControlsProps> = ({
             onChange={handleEndDateChange}
             disabled={loading}
             className="form-control w-full text-sm"
+            placeholder="mm/dd/yyyy"
           />
         </div>
 
@@ -129,6 +136,20 @@ const Controls: React.FC<ControlsProps> = ({
               </span>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Date Range Info */}
+      {dateRange.minDate && dateRange.maxDate && (
+        <div className="mt-2 text-xs text-gray-400 flex items-center gap-2">
+          <span>📅</span>
+          <span>Data available from <strong>{dateRange.minDate}</strong> to <strong>{dateRange.maxDate}</strong></span>
+          <span className="text-xs text-gray-500">(Debug: min={dateRange.minDate}, max={dateRange.maxDate})</span>
+        </div>
+      )}
+      {(!dateRange.minDate || !dateRange.maxDate) && (
+        <div className="mt-2 text-xs text-gray-400">
+          📅 Calculating date range... (min: {dateRange.minDate || 'none'}, max: {dateRange.maxDate || 'none'})
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { FilterState, IncidentsResponse, StateCount, IncidentSummary, Incident } from './types';
 import { fetchStates, fetchIncidents } from './utils/api';
 import { useQueryParams } from './hooks/useQueryParams';
@@ -17,6 +17,31 @@ function App() {
   const [showDefinitionModal, setShowDefinitionModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
+
+  // Calculate date range from incident data (for display only)
+  const dateRange = useMemo(() => {
+    if (!incidentsData?.incidents.length) return { minDate: '', maxDate: '' };
+    
+    console.log('🔍 Calculating date range from', incidentsData.incidents.length, 'incidents');
+    
+    const dates = incidentsData.incidents
+      .map(incident => incident.date)
+      .filter(date => date && date.trim() !== '');
+    
+    console.log('📅 Raw dates sample:', dates.slice(0, 10));
+    console.log('📅 Total valid dates:', dates.length);
+    
+    if (dates.length === 0) return { minDate: '', maxDate: '' };
+    
+    const sortedDates = dates.sort();
+    const result = {
+      minDate: sortedDates[0],
+      maxDate: sortedDates[sortedDates.length - 1]
+    };
+    
+    console.log('📅 Calculated range:', result);
+    return result;
+  }, [incidentsData]);
 
   // Load states on mount
   useEffect(() => {
@@ -39,7 +64,9 @@ function App() {
     setError('');
 
     try {
+      console.log('🔍 Loading incidents with filters:', filters);
       const data = await fetchIncidents(filters);
+      console.log('📊 Received incidents data:', data);
       setIncidentsData(data);
     } catch (err) {
       console.error('Failed to load incidents:', err);
@@ -48,7 +75,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters]); // Remove dateRange dependency to prevent infinite loops
 
   useEffect(() => {
     loadIncidents();
@@ -111,21 +138,22 @@ function App() {
             states={states}
             onFiltersChange={handleFiltersChange}
             loading={loading}
+            dateRange={dateRange}
           />
         </div>
 
         {/* Error State */}
-        {error && (
+          {error && (
           <div className="error-card">
             <div className="flex items-center space-x-3">
               <div className="error-icon">⚠️</div>
               <div>
                 <h3 className="error-title">Error Loading Data</h3>
                 <p className="error-message">{error}</p>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* Main Dashboard Layout */}
         <div className="dashboard-grid">
@@ -165,7 +193,7 @@ function App() {
                   {filters.state ? `${filters.state} Selected` : 'All States'}
                 </div>
               </div>
-            </div>
+                </div>
             <div className="globe-container">
               {incidentsData && (
                 <UsaMapView
@@ -205,12 +233,12 @@ function App() {
             <div className="loading-content">
               <div className="loading-spinner"></div>
               <p className="loading-text">Loading incident data...</p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Empty State */}
-        {!loading && !error && incidentsData && incidentsData.incidents.length === 0 && (
+          {/* Empty State */}
+          {!loading && !error && incidentsData && incidentsData.incidents.length === 0 && (
           <div className="empty-card">
             <div className="empty-content">
               <div className="empty-icon">📊</div>
@@ -219,9 +247,9 @@ function App() {
                 Try adjusting your filters to see more results.
               </p>
             </div>
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
 
       {/* Definition Modal */}
       <DefinitionModal 

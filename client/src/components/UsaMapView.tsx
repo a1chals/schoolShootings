@@ -1,13 +1,14 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { ComposableMap, Geographies, Geography, Marker, ZoomableGroup } from 'react-simple-maps';
 import { geoCentroid } from 'd3-geo';
 import { Incident } from '../types';
 
-// Reliable TopoJSON for USA states
-const GEO_URL = 'https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json';
+// Fallback to the working states URL and add enhanced data
+const STATES_URL = 'https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json';
+const COUNTIES_URL = 'https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json';
+const PLACES_URL = 'https://cdn.jsdelivr.net/npm/us-atlas@3/places-10m.json';
 
-// Minimal state centers (lon, lat) for programmatic zoom when dropdown changes.
-// Covers 50 states + DC. Good enough for centering/zooming.
+// State centers for programmatic zoom
 const STATE_CENTER: Record<string, [number, number]> = {
   AL: [-86.7911, 32.8067], AK: [-152.4044, 61.3707], AZ: [-111.4312, 33.7298], AR: [-92.3731, 34.9697],
   CA: [-119.6816, 36.1162], CO: [-105.3111, 39.0598], CT: [-72.677, 41.767], DE: [-75.5268, 39.1619],
@@ -40,9 +41,62 @@ type Props = {
   onIncidentSelect?: (i: Incident) => void;
 };
 
+interface TopoData {
+  states: any;
+  counties: any;
+  places: any;
+}
+
 const UsaMapView: React.FC<Props> = ({ incidents, loading, selectedState, onSelectState, onIncidentSelect }) => {
-  const [center, setCenter] = useState<[number, number]>([-96, 38]); // USA center
+  const [center, setCenter] = useState<[number, number]>([-96, 38]);
   const [zoom, setZoom] = useState(1);
+  const [topoData, setTopoData] = useState<TopoData | null>(null);
+  const [hoveredIncident, setHoveredIncident] = useState<Incident | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState<{ x: number; y: number } | null>(null);
+  const [dataLoading, setDataLoading] = useState(true);
+  
+  const mapRef = useRef<HTMLDivElement>(null);
+
+  // Load TopoJSON data with fallback
+  useEffect(() => {
+    const loadTopoData = async () => {
+      setDataLoading(true);
+      try {
+        // Start with states (guaranteed to work)
+        const states = await fetch(STATES_URL).then(r => r.json());
+        
+        // Try to load additional data, but don't fail if they don't load
+        let counties = null;
+        let places = null;
+        
+        try {
+          counties = await fetch(COUNTIES_URL).then(r => r.json());
+        } catch (e) {
+          console.warn('Counties data failed to load, continuing without it');
+        }
+        
+        try {
+          places = await fetch(PLACES_URL).then(r => r.json());
+        } catch (e) {
+          console.warn('Places data failed to load, continuing without it');
+        }
+        
+        setTopoData({ states, counties, places });
+      } catch (error) {
+        console.error('Failed to load TopoJSON data:', error);
+        // Fallback to just states if everything fails
+        try {
+          const states = await fetch(STATES_URL).then(r => r.json());
+          setTopoData({ states, counties: null, places: null });
+        } catch (fallbackError) {
+          console.error('Even fallback failed:', fallbackError);
+        }
+      } finally {
+        setDataLoading(false);
+      }
+    };
+    loadTopoData();
+  }, []);
 
   // Zoom when filter changes
   useEffect(() => {
@@ -55,6 +109,30 @@ const UsaMapView: React.FC<Props> = ({ incidents, loading, selectedState, onSele
     }
   }, [selectedState]);
 
+  // Handle incident hover for tooltip
+  const handleIncidentHover = useCallback((incident: Incident, event: React.MouseEvent) => {
+    setHoveredIncident(incident);
+    if (mapRef.current) {
+      const rect = mapRef.current.getBoundingClientRect();
+      setTooltipPosition({
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top - 10
+      });
+    }
+  }, []);
+
+  const handleIncidentLeave = useCallback(() => {
+    setHoveredIncident(null);
+    setTooltipPosition(null);
+  }, []);
+
+  // Reset to national view
+  const handleResetView = useCallback(() => {
+    setCenter([-96, 38]);
+    setZoom(1);
+    if (onSelectState) onSelectState('');
+  }, [onSelectState]);
+
   const markers = useMemo(() => incidents.map(i => ({
     key: i.id,
     coords: [i.lon, i.lat] as [number, number],
@@ -62,13 +140,37 @@ const UsaMapView: React.FC<Props> = ({ incidents, loading, selectedState, onSele
     incident: i
   })), [incidents]);
 
-  if (loading) return null;
+  if (loading || dataLoading || !topoData?.states) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="text-gray-500">Loading map data...</div>
+      </div>
+    );
+  }
+
+  const showCounties = zoom >= 2.2 && topoData.counties;
+  const showCityDots = zoom >= 2.0 && topoData.places;
+  const showCityLabels = zoom >= 3.0 && topoData.places;
 
   return (
-    <div className="w-full h-full">
-      <ComposableMap projection="geoAlbersUsa" width={980} height={480} style={{ width: '100%', height: '100%' }}>
+    <div className="w-full h-full relative" ref={mapRef}>
+      {/* All States Button */}
+      <button
+        onClick={handleResetView}
+        className="absolute top-4 right-4 z-10 px-3 py-1.5 bg-white/90 backdrop-blur-sm rounded-lg shadow-lg text-sm font-medium text-gray-700 hover:bg-white transition-colors"
+      >
+        All States
+      </button>
+
+      <ComposableMap 
+        projection="geoAlbersUsa" 
+        width={980} 
+        height={480} 
+        style={{ width: '100%', height: '100%' }}
+      >
         <ZoomableGroup center={center} zoom={zoom} minZoom={1} maxZoom={8}>
-          <Geographies geography={GEO_URL}>
+          {/* States Layer (Base) */}
+          <Geographies geography={topoData.states}>
             {({ geographies }) => (
               <>
                 {geographies.map(geo => {
@@ -78,30 +180,159 @@ const UsaMapView: React.FC<Props> = ({ incidents, loading, selectedState, onSele
                       key={geo.rsmKey}
                       geography={geo}
                       onClick={() => {
-                        // click-to-zoom using centroid
                         const [lng, lat] = geoCentroid(geo);
                         setCenter([lng, lat]);
                         setZoom(4);
                         if (abbr && onSelectState) onSelectState(abbr);
                       }}
                       style={{
-                        default: { fill: 'rgba(0,0,0,0.04)', stroke: 'rgba(17,24,39,0.35)', strokeWidth: 0.75, outline: 'none' },
-                        hover: { fill: 'rgba(0,0,0,0.08)', stroke: 'rgba(17,24,39,0.55)', strokeWidth: 1, outline: 'none' },
-                        pressed: { fill: 'rgba(0,0,0,0.12)', stroke: 'rgba(17,24,39,0.7)', strokeWidth: 1, outline: 'none' }
+                        default: { 
+                          fill: 'rgba(0,0,0,0.04)', 
+                          stroke: 'rgba(17,24,39,0.35)', 
+                          strokeWidth: 0.75, 
+                          outline: 'none' 
+                        },
+                        hover: { 
+                          fill: 'rgba(0,0,0,0.08)', 
+                          stroke: 'rgba(17,24,39,0.55)', 
+                          strokeWidth: 1, 
+                          outline: 'none' 
+                        },
+                        pressed: { 
+                          fill: 'rgba(0,0,0,0.12)', 
+                          stroke: 'rgba(17,24,39,0.7)', 
+                          strokeWidth: 1, 
+                          outline: 'none' 
+                        }
                       }}
                     />
                   );
                 })}
-                {markers.map(m => (
-                  <Marker key={m.key} coordinates={m.coords} onClick={() => onIncidentSelect?.(m.incident)}>
-                    <circle r={m.size} fill="rgba(239,68,68,.9)" stroke="rgba(255,255,255,.8)" strokeWidth={0.6} />
-                  </Marker>
-                ))}
               </>
             )}
           </Geographies>
+
+          {/* Counties Layer (Zoomed in) */}
+          {showCounties && (
+            <Geographies geography={topoData.counties}>
+              {({ geographies }) => (
+                <>
+                  {geographies.map(geo => (
+                    <Geography
+                      key={geo.rsmKey}
+                      geography={geo}
+                      style={{
+                        default: { 
+                          fill: 'none', 
+                          stroke: '#D6DADF', 
+                          strokeWidth: Math.max(0.5, 1 / Math.sqrt(zoom)), 
+                          outline: 'none',
+                          opacity: 0.6
+                        },
+                        hover: { 
+                          fill: 'none', 
+                          stroke: '#D6DADF', 
+                          strokeWidth: Math.max(0.5, 1 / Math.sqrt(zoom)), 
+                          outline: 'none',
+                          opacity: 0.8
+                        }
+                      }}
+                    />
+                  ))}
+                </>
+              )}
+            </Geographies>
+          )}
+
+          {/* City Dots Layer */}
+          {showCityDots && (
+            <g>
+              {topoData.places.features.slice(0, 200).map((place: any, index: number) => (
+                <circle
+                  key={`city-${index}`}
+                  cx={place.geometry.coordinates[0]}
+                  cy={place.geometry.coordinates[1]}
+                  r={Math.max(2, Math.min(5, 2 * Math.sqrt(zoom)))}
+                  fill="#7f8a9a"
+                  opacity={0.7}
+                />
+              ))}
+            </g>
+          )}
+
+          {/* City Labels Layer */}
+          {showCityLabels && (
+            <g>
+              {topoData.places.features
+                .slice(0, 40)
+                .sort((a: any, b: any) => (b.properties?.population || 0) - (a.properties?.population || 0))
+                .map((place: any, index: number) => (
+                  <text
+                    key={`label-${index}`}
+                    x={place.geometry.coordinates[0]}
+                    y={place.geometry.coordinates[1]}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    style={{
+                      fontSize: Math.max(11, Math.min(13, 11 * zoom / 3)),
+                      fontWeight: 500,
+                      fill: '#657085',
+                      paintOrder: 'stroke',
+                      stroke: '#fff',
+                      strokeWidth: 3,
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    {place.properties.name}
+                  </text>
+                ))}
+            </g>
+          )}
+
+          {/* Incident Markers (Top Layer) */}
+          {markers.map(m => (
+            <Marker 
+              key={m.key} 
+              coordinates={m.coords}
+              onMouseEnter={(e) => handleIncidentHover(m.incident, e)}
+              onMouseLeave={handleIncidentLeave}
+              onClick={() => onIncidentSelect?.(m.incident)}
+            >
+              <circle 
+                r={m.size} 
+                fill="rgba(239,68,68,.9)" 
+                stroke="rgba(255,255,255,.8)" 
+                strokeWidth={0.6} 
+              />
+            </Marker>
+          ))}
         </ZoomableGroup>
       </ComposableMap>
+
+      {/* Incident Tooltip */}
+      {hoveredIncident && tooltipPosition && (
+        <div
+          className="absolute z-20 bg-white/95 backdrop-blur-sm rounded-lg shadow-xl p-3 border border-gray-200 pointer-events-none"
+          style={{
+            left: tooltipPosition.x + 10,
+            top: tooltipPosition.y - 10,
+            transform: 'translateY(-100%)'
+          }}
+        >
+          <div className="text-sm font-medium text-gray-900 mb-1">
+            {hoveredIncident.date}
+          </div>
+          <div className="text-xs text-gray-600 mb-1">
+            {hoveredIncident.school_name || 'School incident'}
+          </div>
+          <div className="text-xs text-gray-600 mb-1">
+            {hoveredIncident.state}
+          </div>
+          <div className="text-xs text-red-600 font-medium">
+            {hoveredIncident.killed} killed, {hoveredIncident.injured} injured
+          </div>
+        </div>
+      )}
     </div>
   );
 };
